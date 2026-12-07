@@ -19,6 +19,16 @@ Bag turn-ins are estimated from item quantities in [Polestar forever-db 2026.11.
 
 Install [Questie](https://www.curseforge.com/wow/addons/questie), then download the ZIP from [GitHub Releases](https://github.com/iltGames/QuestRepForecast/releases) and extract `ForeverQuestRep` into `_forever_/Interface/AddOns`.
 
+## Development
+
+Edit the files in this repository. Run the installer from PowerShell at the repository root and pass your Forever client's AddOns path.
+
+```powershell
+./scripts/Install-Dev.ps1 -AddOnsPath 'C:/Blizzard Games/World of Warcraft/_forever_/Interface/AddOns'
+```
+
+This installs **Quest Rep Forecast (Dev)** in `ForeverQuestRepDev` with its own settings and a `/qrfconfigdev` command. Keep Questie enabled and select one Quest Rep Forecast version per character in WoW's AddOns list. Restart the client after the first dev install and use `/reload` after subsequent installs. CurseForge can continue updating the stable folder.
+
 ## Releases
 
 Update `CHANGELOG.txt` and bump `## Version` in `ForeverQuestRep.toc` on `main`. The [Release workflow](https://github.com/iltGames/QuestRepForecast/actions/workflows/release.yml) creates the GitHub release and submits its ZIP to CurseForge project `1833973` with Questie marked as a required dependency. Publishing a stable GitHub release manually also runs the workflow. Its tag must match the TOC version.

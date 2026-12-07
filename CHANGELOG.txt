@@ -1,3 +1,5 @@
-Quest Rep Forecast v0.4.2
+Quest Rep Forecast v0.5.0
 
-- The reputation forecast tooltip now opens in WoW's default tooltip location when you hover over the reputation bar.
+- The reputation bar names the watched faction, shows your current standing, and tells you how much rep you need for the next standing. The tooltip shows your standing directly under the faction name.
+- The bag forecast covers more WoW Forever turn-ins, including Kirin Tor and Earthen Ring motes, Gelkis and Magram totems, Darkspear Islands marks, Craftsman's Writs, and Beads for Brerufa.
+- Battleground turn-ins respect the character's level bracket. Repeatable mote turn-ins stop counting at Honored.

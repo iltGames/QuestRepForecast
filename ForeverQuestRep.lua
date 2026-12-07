@@ -2,6 +2,7 @@ local addonName, addon = ...
 local overlays, turnInsByFaction = {}, {}
 local questReputation, questDB, faction, hoveredTracker
 local current, maximum, readyRep, inProgressRep, bagRep
+local standing, nextStanding
 local refreshQueued, repRateTicker, fillAtlasInfo
 local fillAtlas = "UI-HUD-ExperienceBar-Fill-ArtifactPower"
 local barMaskAtlas = "UI-HUD-ExperienceBar-Fill-Experience"
@@ -17,21 +18,28 @@ end
 
 local function GetStandingProgress(data)
     local factionID = data.factionID
-    if C_Reputation.IsFactionParagonForCurrentPlayer and C_Reputation.IsFactionParagonForCurrentPlayer(factionID) then
-        return
-    end
+    local isParagon = C_Reputation.IsFactionParagonForCurrentPlayer
+        and C_Reputation.IsFactionParagonForCurrentPlayer(factionID)
 
     local friendship = C_GossipInfo and C_GossipInfo.GetFriendshipReputation(factionID)
     if friendship and friendship.friendshipFactionID > 0 then
-        if friendship.nextThreshold and friendship.nextThreshold > friendship.reactionThreshold then
-            return friendship.standing - friendship.reactionThreshold, friendship.nextThreshold - friendship.reactionThreshold
+        if not isParagon and friendship.nextThreshold and friendship.nextThreshold > friendship.reactionThreshold then
+            return friendship.standing - friendship.reactionThreshold, friendship.nextThreshold - friendship.reactionThreshold,
+                friendship.reaction
         end
-    elseif data.reaction < (MAX_REPUTATION_REACTION or 8) then
+        return nil, nil, friendship.reaction
+    end
+
+    local gender = UnitSex("player")
+    local currentLabel = GetText("FACTION_STANDING_LABEL" .. data.reaction, gender)
+    if not isParagon and data.reaction < (MAX_REPUTATION_REACTION or 8) then
         local span = data.nextReactionThreshold - data.currentReactionThreshold
         if span > 0 then
-            return data.currentStanding - data.currentReactionThreshold, span
+            local nextLabel = GetText("FACTION_STANDING_LABEL" .. (data.reaction + 1), gender)
+            return data.currentStanding - data.currentReactionThreshold, span, currentLabel, nextLabel
         end
     end
+    return nil, nil, currentLabel
 end
 
 local function GetQuestGain(questID, factionID)
@@ -128,12 +136,16 @@ local function ScanBagTurnIns(data, active)
         local turnIn = addon.turnIns[questID]
         local requirements = turnIn[4]
         if level >= turnIn[1] and CountBatches(items, requirements) > 0 then
-            local repeatable = turnIn[2] and questDB.IsRepeatable(questID)
+            local maxLevel = questDB.QueryQuestSingle(questID, "requiredMaxLevel")
+            local prerequisite = turnIn.prerequisite
+            local repeatable = turnIn[2] and (prerequisite ~= nil or questDB.IsRepeatable(questID))
                 and not (questDB.IsDailyQuest(questID) or questDB.IsWeeklyQuest(questID) or questDB.IsMonthlyQuest(questID))
             local onQuest = active[questID] ~= nil or C_QuestLog.IsOnQuest(questID)
             local available = not onQuest and (repeatable or not C_QuestLog.IsQuestFlaggedCompleted(questID))
-                and questDB.IsDoable(questID) and HasTurnInStarter(questID, items)
-            if available or (repeatable and active[questID]) then
+                and (prerequisite and C_QuestLog.IsQuestFlaggedCompleted(prerequisite)
+                    or not prerequisite and questDB.IsDoable(questID))
+                and HasTurnInStarter(questID, items)
+            if (not maxLevel or maxLevel == 0 or level <= maxLevel) and (available or (repeatable and active[questID])) then
                 local gain = GetQuestGain(questID, data.factionID)
                 if gain > 0 and not RequiresCloth(questID) then
                     local itemTotal = 0
@@ -154,7 +166,7 @@ local function ScanBagTurnIns(data, active)
     for _, offer in ipairs(offers) do
         local batches = CountBatches(items, offer.items)
         if not offer.repeatable then batches = math.min(1, batches) end
-        local limit = questDB.QueryQuestSingle(offer.id, "requiredMaxRep")
+        local limit = addon.turnIns[offer.id].requiredMaxRep or questDB.QueryQuestSingle(offer.id, "requiredMaxRep")
         if limit and limit[1] == data.factionID then
             local remaining = limit[2] - data.currentStanding - readyRep - total
             batches = math.min(batches, math.max(0, math.ceil(remaining / offer.gain)))
@@ -212,14 +224,17 @@ local function UpdateRepBarText(tracker, hovering)
     local remaining = GetRepToNextStanding()
     local text = faction.name
     if remaining then
-        text = ("%s %s / %s  -  %s rep to next standing  -  %s rep from turn-ins"):format(
-            text, FormatRep(current), FormatRep(maximum), FormatRep(remaining), FormatRep(readyRep + bagRep + inProgressRep))
+        text = ("%s %s / %s - %s - %s to %s - %s rep from turn-ins"):format(
+            text, FormatRep(current), FormatRep(maximum), standing, FormatRep(remaining),
+            nextStanding or "next standing", FormatRep(readyRep + bagRep + inProgressRep))
+    elseif standing then
+        text = text .. " - " .. standing
     end
     if hovering == nil then
         hovering = tracker:IsMouseMotionFocus()
     end
     if hovering or addon.settings.alwaysShowRepText then
-        text = text .. "  -  " .. FormatRep(addon.GetSessionRates()) .. " rep/hr"
+        text = text .. " - " .. FormatRep(addon.GetSessionRates()) .. " rep/hr"
     end
     tracker:SetBarText(text)
 end
@@ -309,6 +324,7 @@ local function ShowForecastTooltip(tracker)
     end
     hoveredTracker = tracker
     GameTooltip:SetText(faction.name)
+    if standing then GameTooltip_AddNormalLine(GameTooltip, standing) end
     GameTooltip_AddBlankLineToTooltip(GameTooltip)
     GameTooltip_AddNormalLine(GameTooltip, addon.settings.trackedOnly and "Tracked quests" or "Quest rep")
     GameTooltip:AddDoubleLine("Ready to turn in", FormatRep(readyRep) .. " rep", 1, 0.82, 0, 1, 1, 1)
@@ -384,9 +400,10 @@ local function RefreshForecast()
     local data = C_Reputation.GetWatchedFactionData()
     addon.UpdateSession(data)
     faction, current, maximum = nil, nil, nil
+    standing, nextStanding = nil, nil
     if questReputation and data and data.factionID > 0 then
         faction = data
-        current, maximum = GetStandingProgress(data)
+        current, maximum, standing, nextStanding = GetStandingProgress(data)
         local active
         readyRep, inProgressRep, active = ScanQuestLog(data.factionID)
         bagRep = ScanBagTurnIns(data, active)

@@ -16,6 +16,8 @@ if (createHash('sha256').update(input).digest('hex') !== checksum) {
 
 const cloth = [2589, 2592, 2996, 2997, 4305, 4306, 4338, 4339, 14047, 14048, 14256, 14342];
 const additionalClothQuests = [99191, 99192, 99193, 99194, 99196, 99197, 99198, 99199];
+const supplementalTurnIns = JSON.parse(readFileSync(new URL('./SupplementalTurnIns.json', import.meta.url), 'utf8'));
+const supplementalQuestIDs = new Set(supplementalTurnIns.map(turnIn => turnIn.id));
 const temp = mkdtempSync(join(tmpdir(), 'quest-rep-data-'));
 const sqlite = join(temp, 'forever-db.sqlite');
 
@@ -40,13 +42,13 @@ try {
                 AND NOT EXISTS (SELECT 1 FROM quest_objective o WHERE o.quest = q.id
                     AND (o.kind <> 'item' OR o.count IS NULL OR o.count < 1 OR o.target IS NULL))
             ORDER BY q.id
-        `).all().filter(row => !excluded.has(row.id));
+        `).all().filter(row => !supplementalQuestIDs.has(row.id) && !excluded.has(row.id));
 
         const lines = [
             'local _, addon = ...',
             '',
             '-- Item quantities and candidate factions from Polestar forever-db 2026.11.2.',
-            '-- Reward amounts and quest eligibility come from Questie at runtime.',
+            '-- Reward amounts and most quest eligibility checks come from Questie at runtime.',
             '-- Each entry contains the minimum level, repeatable flag, factions, and required items.',
             'addon.turnIns = {',
         ];
@@ -61,13 +63,20 @@ try {
                 .map(([id, quantity]) => `[${id}] = ${quantity}`).join(', ');
             lines.push(`    [${turnIn.id}] = { ${turnIn.min_level ?? 0}, ${Boolean(turnIn.repeatable)}, { ${factions.join(', ')} }, { ${requirements} } },`);
         }
+        lines.push('    -- Additional Forever turn-ins with independently verified item quantities.');
+        for (const turnIn of supplementalTurnIns) {
+            const requirements = turnIn.items.map(([id, quantity]) => `[${id}] = ${quantity}`).join(', ');
+            const prerequisite = turnIn.prerequisite ? `, prerequisite = ${turnIn.prerequisite}` : '';
+            const maxRep = turnIn.requiredMaxRep ? `, requiredMaxRep = { ${turnIn.requiredMaxRep.join(', ')} }` : '';
+            lines.push(`    [${turnIn.id}] = { ${turnIn.level}, ${turnIn.repeatable}, { ${turnIn.factions.join(', ')} }, { ${requirements} }${prerequisite}${maxRep} },`);
+        }
         lines.push('}', '', 'addon.clothItems = {');
         for (const id of cloth) lines.push(`    [${id}] = true,`);
         lines.push('}', '', 'addon.clothQuests = {');
         for (const id of [...excluded].sort((left, right) => left - right)) lines.push(`    [${id}] = true,`);
         lines.push('}', '');
         writeFileSync(new URL('../TurnInData.lua', import.meta.url), lines.join('\n'));
-        console.log(`Generated ${turnIns.length} turn-ins and ${excluded.size} cloth quest exclusions.`);
+        console.log(`Generated ${turnIns.length + supplementalTurnIns.length} turn-ins and ${excluded.size} cloth quest exclusions.`);
     } finally {
         db.close();
     }
