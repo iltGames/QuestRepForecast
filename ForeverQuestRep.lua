@@ -377,6 +377,8 @@ local function AttachOverlay(tracker)
     overlays[bar] = overlay
     bar:HookScript("OnSizeChanged", DrawForecast)
     bar:HookScript("OnShow", DrawForecast)
+    -- Zone refreshes write the default label directly from Update.
+    if tracker.Update then hooksecurefunc(tracker, "Update", UpdateRepBarText) end
     if tracker.UpdateCurrentText then hooksecurefunc(tracker, "UpdateCurrentText", UpdateRepBarText) end
     if tracker.UpdateTextVisibility then
         hooksecurefunc(tracker, "UpdateTextVisibility", UpdateRepBarTextVisibility)
